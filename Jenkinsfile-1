@@ -1,0 +1,95 @@
+pipeline {
+    agent any
+
+    environment {
+        HARBOR_URL       = '<HARBOR_LB_IP>'
+        HARBOR_PROJECT   = 'myproject'
+        IMAGE_NAME       = 'my-microservice'
+        IMAGE_TAG        = "${BUILD_NUMBER}"
+        SONAR_URL        = 'http://<SONAR_URL>'
+        KUBE_NAMESPACE   = 'production'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                sh 'mvn clean package -DskipTests'
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh """
+                        mvn sonar:sonar \
+                            -Dsonar.projectKey=${IMAGE_NAME} \
+                            -Dsonar.host.url=${SONAR_URL}
+                    """
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Docker Build & Push to Harbor') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'harbor-credentials',
+                    usernameVariable: 'HARBOR_USER',
+                    passwordVariable: 'HARBOR_PASS'
+                )]) {
+                    sh """
+                        docker login ${HARBOR_URL} -u ${HARBOR_USER} -p ${HARBOR_PASS}
+                        docker build -t ${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME}:${IMAGE_TAG} .
+                        docker push ${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME}:${IMAGE_TAG}
+                        docker tag ${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME}:${IMAGE_TAG} \
+                                   ${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME}:latest
+                        docker push ${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME}:latest
+                    """
+                }
+            }
+        }
+
+        stage('Helm Deploy to Kubernetes') {
+            steps {
+                sh """
+                    helm upgrade --install ${IMAGE_NAME} ./helm-charts/my-microservice \
+                        --namespace ${KUBE_NAMESPACE} \
+                        --create-namespace \
+                        --set image.repository=${HARBOR_URL}/${HARBOR_PROJECT}/${IMAGE_NAME} \
+                        --set image.tag=${IMAGE_TAG} \
+                        --wait
+                """
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh "kubectl rollout status deployment/${IMAGE_NAME} -n ${KUBE_NAMESPACE}"
+                sh "kubectl get pods -n ${KUBE_NAMESPACE}"
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ Deployment successful! Version: ${IMAGE_TAG}"
+        }
+        failure {
+            echo "❌ Pipeline failed! Check logs above."
+        }
+    }
+}

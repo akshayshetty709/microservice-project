@@ -1,0 +1,82 @@
+apiVersion: kops.k8s.io/v1alpha2
+kind: Cluster
+metadata:
+  name: mycluster.k8s.local
+spec:
+  api:
+    loadBalancer:
+      type: Public
+  authorization:
+    rbac: {}
+  channel: stable
+  cloudProvider: aws
+  configBase: s3://my-kops-state-store/mycluster.k8s.local
+  etcdClusters:
+    - etcdMembers:
+        - instanceGroup: master-us-east-1a
+          name: a
+      name: main
+    - etcdMembers:
+        - instanceGroup: master-us-east-1a
+          name: a
+      name: events
+  iam:
+    allowContainerRegistry: true
+    legacy: false
+  kubernetesVersion: 1.28.0
+  masterPublicName: api.mycluster.k8s.local
+  networkCIDR: 172.20.0.0/16
+  networking:
+    calico: {}
+  nonMasqueradeCIDR: 100.64.0.0/10
+  subnets:
+    - cidr: 172.20.32.0/19
+      name: us-east-1a
+      type: Public
+      zone: us-east-1a
+    - cidr: 172.20.64.0/19
+      name: us-east-1b
+      type: Public
+      zone: us-east-1b
+  topology:
+    dns:
+      type: Public
+    masters: public
+    nodes: public
+
+---
+apiVersion: kops.k8s.io/v1alpha2
+kind: InstanceGroup
+metadata:
+  labels:
+    kops.k8s.io/cluster: mycluster.k8s.local
+  name: master-us-east-1a
+spec:
+  image: ami-0c55b159cbfafe1f0
+  machineType: t3.medium
+  maxSize: 1
+  minSize: 1
+  nodeLabels:
+    kops.k8s.io/instancegroup: master-us-east-1a
+  role: Master
+  subnets:
+    - us-east-1a
+
+---
+apiVersion: kops.k8s.io/v1alpha2
+kind: InstanceGroup
+metadata:
+  labels:
+    kops.k8s.io/cluster: mycluster.k8s.local
+  name: nodes
+spec:
+  image: ami-0c55b159cbfafe1f0
+  machineType: t3.medium
+  maxSize: 3
+  minSize: 3
+  nodeLabels:
+    kops.k8s.io/instancegroup: nodes
+  role: Node
+  subnets:
+    - us-east-1a
+    - us-east-1b
